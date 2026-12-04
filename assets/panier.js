@@ -2,6 +2,51 @@
    Le panier vit dans le navigateur (localStorage, rien de personnel : pièce, couleur, taille). Le sac de l'en-tête
    l'ouvre sur toutes les pages ; « Passer au paiement » envoie la liste au serveur DEGNA (/panier), qui recalcule
    prix et noms et ouvre UN paiement Stripe pour tout. Aucun plafond maison (Pedro : toute la collection dans toutes les couleurs) ; 100 lignes = la limite de Stripe. */
+/* DEGNA — la devise de la visiteuse (Pedro, 2026-11-27 : les Canadiennes voient et paient en dollars canadiens).
+   Les pages sont écrites en dollars US ; chaque prix porte data-usd et, pour les pièces en vente, data-cad. Le Worker
+   (/zone) dit le pays vu par Cloudflare : Canada → devise CAD, et c'est le même pays qui décide la devise du paiement
+   Stripe, donc la page et le paiement disent le même nombre. Une seule requête par onglet : la réponse est gardée dans
+   sessionStorage. Si quoi que ce soit échoue, rien ne bouge : les prix en dollars US restent, vrais pour tout le monde. */
+(function () {
+  var lang = (document.documentElement.lang || 'en').slice(0, 2), CLE = 'degna-zone';
+  function ecrire(n, cad) {
+    return cad ? (lang === 'fr' ? n + ' $ CA' : lang === 'es' ? n + ' CA$' : 'CA$' + n)
+               : (lang === 'fr' ? n + ' $ US' : lang === 'es' ? n + ' US$' : 'US$' + n);
+  }
+  window.degnaDevise = 'USD';
+  window.degnaPrix = function (usd, cad) {
+    var c = window.degnaDevise === 'CAD' && cad !== undefined && cad !== null && cad !== '';
+    return ecrire(c ? cad : usd, c);
+  };
+  function appliquer() {
+    [].forEach.call(document.querySelectorAll('[data-usd]'), function (el) { el.textContent = window.degnaPrix(el.dataset.usd, el.dataset.cad); });
+    [].forEach.call(document.querySelectorAll('[data-note-cad]'), function (el) {
+      if (!el.dataset.noteUsd) el.dataset.noteUsd = el.textContent;
+      el.textContent = window.degnaDevise === 'CAD' ? el.dataset.noteCad : el.dataset.noteUsd;
+    });
+    try { document.dispatchEvent(new Event('degna:devise')); } catch (e) {}
+  }
+  var garde = null, memo = null;
+  try { garde = JSON.parse(sessionStorage.getItem(CLE) || 'null'); } catch (e) {}
+  window.degnaZone = function () {
+    if (memo) return memo;
+    if (garde && garde.ok) return (memo = Promise.resolve(garde));
+    var t = document.getElementById('panier'), url = t && t.dataset.zone;
+    if (!url || !window.fetch) return (memo = Promise.resolve(null));
+    memo = fetch(url, { headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && d.ok) { try { sessionStorage.setItem(CLE, JSON.stringify(d)); } catch (e) {} } return d; })
+      .catch(function () { return null; });
+    return memo;
+  };
+  function regler(d) { if (d && d.ok && d.devise === 'CAD' && window.degnaDevise !== 'CAD') { window.degnaDevise = 'CAD'; appliquer(); } }
+  /* Lien venu d'une fiche Google Shopping du Canada (seo/merchant.py) : la fiche dit 695 $ CA, la page aussi,
+     quelle que soit l'adresse du visiteur — le robot de Google compare les deux. */
+  if (/[?&]devise=cad\b/i.test(location.search)) { window.degnaDevise = 'CAD'; appliquer(); }
+  if (garde) regler(garde);
+  window.degnaZone().then(regler);
+})();
+
 (function () {
   var MAX = 100, CLE = 'degna-panier';
   var tiroir = document.getElementById('panier'); if (!tiroir) return;
@@ -12,19 +57,19 @@
 
   function lire() { try { return JSON.parse(localStorage.getItem(CLE) || '[]').filter(function (a) { return CAT[a.piece]; }); } catch (e) { return []; } }
   function ecrire(a) { try { localStorage.setItem(CLE, JSON.stringify(a)); } catch (e) {} afficher(); }
-  function prix(n) { return lang === 'fr' ? n + ' $ US' : lang === 'es' ? n + ' US$' : '$' + n; }
+  function prix(usd, cad) { return window.degnaPrix ? window.degnaPrix(usd, cad) : '$' + usd; }
   function texte(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
 
   function afficher() {
-    var a = lire(), somme = 0;
+    var a = lire(), somme = 0, sommeCad = 0;
     liste.innerHTML = a.map(function (x, i) {
-      var c = CAT[x.piece]; somme += c.prix;
+      var c = CAT[x.piece]; somme += c.prix; sommeCad += c.cad || 0;
       return '<li class="panier__article"><a href="' + c.url + (x.couleur === 'noir' ? '' : '#' + x.couleur) + '"><img src="' + (c.img[x.couleur] || '') + '" alt="" width="76" height="101"></a>' +
              '<div><a href="' + c.url + (x.couleur === 'noir' ? '' : '#' + x.couleur) + '">' + texte(c.nom) + '</a><small>' + texte((T.couleurs || {})[x.couleur] || '') +
              ' · ' + texte(T.panier_taille) + ' ' + texte(x.taille) + '</small><button type="button" class="panier__retirer" data-retirer="' + i + '">' + texte(T.panier_retirer) + '</button></div>' +
-             '<b>' + prix(c.prix) + '</b></li>';
+             '<b>' + prix(c.prix, c.cad) + '</b></li>';
     }).join('');
-    total.textContent = prix(somme);
+    total.textContent = prix(somme, sommeCad || null);
     tiroir.classList.toggle('panier--vide', !a.length);
     [].forEach.call(document.querySelectorAll('[data-panier-n]'), function (n) { n.textContent = a.length; n.hidden = !a.length; });
   }
@@ -64,8 +109,7 @@
   function direLaLivraison() {
     if (zoneDemandee || (!note && !fiche) || !tiroir.dataset.zone) return;
     zoneDemandee = true;
-    fetch(tiroir.dataset.zone, { headers: { Accept: 'application/json' } })
-      .then(function (r) { return r.ok ? r.json() : null; })
+    window.degnaZone()
       .then(function (d) {
         if (!d || !d.ok || !d.pays) return;
         var pays = nomDuPays(d.pays);
@@ -194,6 +238,7 @@
   /* Retour de Stripe après paiement : le panier se vide. */
   if (/[?&]order=complete\b/.test(location.search)) { try { localStorage.removeItem(CLE); } catch (e) {} }
   window.addEventListener('storage', function (e) { if (e.key === CLE) afficher(); });   // autre onglet
+  document.addEventListener('degna:devise', afficher);   // la visiteuse est au Canada : le panier passe en dollars canadiens
   afficher();
   if (location.hash === '#panier') ouvrir();
 })();

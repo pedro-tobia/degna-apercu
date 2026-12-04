@@ -1126,6 +1126,9 @@ hr{border:0;border-top:1px solid var(--rule);margin:0}
 .panier__total{display:flex;justify-content:space-between;margin:0 0 var(--s2);font-size:1rem}
 .panier__total b{font-weight:500;font-variant-numeric:tabular-nums}
 .panier__note{font-size:.8rem;color:var(--mute);margin:0 0 var(--s4);line-height:1.5}
+.panier__garanties{list-style:none;margin:0 0 var(--s4);padding:0;font-size:.8rem;line-height:1.5;color:var(--ink)}
+.panier__garanties li{padding-left:1rem;position:relative}
+.panier__garanties li::before{content:'·';position:absolute;left:.3rem}
 .panier__etat{font-size:.84rem;margin:var(--s3) 0 0;min-height:1.2em}
 .panier--vide .panier__liste,.panier--vide .panier__pied{display:none}
 .panier:not(.panier--vide) .panier__vide{display:none}

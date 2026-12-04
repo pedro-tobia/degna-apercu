@@ -203,7 +203,8 @@
   var total = document.getElementById('cabine-total'), reserver = document.getElementById('cabine-reserver');
   var lang = (document.documentElement.lang || 'en').slice(0, 2);
   var sansFondu = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function prix(n) { return lang === 'fr' ? n + ' $ US' : lang === 'es' ? n + ' US$' : '$' + n; }
+  /* Le prix dans la devise de la visiteuse : panier.js (chargé après) pose window.degnaPrix et prévient par « degna:devise ». */
+  function prix(usd, cad) { return window.degnaPrix ? window.degnaPrix(usd, cad) : (lang === 'fr' ? usd + ' $ US' : lang === 'es' ? usd + ' US$' : 'US$' + usd); }
   function choisi(g) { return document.querySelector('[data-cabine-' + g + '][aria-pressed="true"]'); }
   /* La cabine suit la couleur choisie sur la fiche : une série de photos par couleur (cabine/<code>/). */
   var COULEURS = ['noir', 'ivoire', 'navy', 'marron'];
@@ -242,16 +243,17 @@
       var o = x[1], f = o.dataset.fiche;
       lien.hidden = (seule && x[0] === 'bas') || !f;   /* toutes les pièces sont en vente : chacune mène à sa fiche */
       if (!f) return;
-      lien.textContent = r.dataset.cmd + (lang === 'fr' ? ' : ' : ': ') + o.dataset.court + ' · ' + prix(o.dataset.prix);
+      lien.textContent = r.dataset.cmd + (lang === 'fr' ? ' : ' : ': ') + o.dataset.court + ' · ' + prix(o.dataset.prix, o.dataset.prixCad);
       lien.href = f + (c === 'noir' ? '' : '#' + c);
     });
     var somme = Number(h.dataset.prix) + (seule ? 0 : Number(b.dataset.prix));
+    var sommeCad = Number(h.dataset.prixCad) + (seule ? 0 : Number(b.dataset.prixCad));
     /* le total d'abord, le détail en petit dessous (revue froide du 2026-11-15) */
-    total.textContent = prix(somme);
+    total.textContent = prix(somme, sommeCad || null);
     var detail = document.getElementById('cabine-detail');
-    if (detail) detail.textContent = seule ? h.dataset.nom + ' ' + prix(h.dataset.prix) : h.dataset.nom + ' ' + prix(h.dataset.prix) + ' + ' + b.dataset.nom + ' ' + prix(b.dataset.prix);
+    if (detail) detail.textContent = seule ? h.dataset.nom + ' ' + prix(h.dataset.prix, h.dataset.prixCad) : h.dataset.nom + ' ' + prix(h.dataset.prix, h.dataset.prixCad) + ' + ' + b.dataset.nom + ' ' + prix(b.dataset.prix, b.dataset.prixCad);
     var cmd = document.getElementById('cabine-commander');
-    if (cmd) cmd.textContent = (seule ? cmd.dataset.robe : cmd.dataset.txt) + ' · ' + prix(somme);
+    if (cmd) cmd.textContent = (seule ? cmd.dataset.robe : cmd.dataset.txt) + ' · ' + prix(somme, sommeCad || null);
   }
   /* Un seul paiement pour la tenue : le serveur DEGNA ouvre une session Stripe avec le haut et le bas.
      S'il ne répond pas, la cliente garde les deux liens « une pièce à la fois » juste en dessous. */
@@ -280,6 +282,7 @@
   [].forEach.call(document.querySelectorAll('.coloris .pastille'), function (p) {
     p.addEventListener('click', function () { setTimeout(maj, 0); });
   });
+  document.addEventListener('degna:devise', maj);
   maj();
   /* Réserver : la liste d'attente coche exactement les deux pièces de la tenue. */
   reserver.addEventListener('click', function (e) {
@@ -357,7 +360,7 @@
   });
 })();
 
-/* Conseiller de taille (comme Zara) : taille et poids, silhouette, soutien-gorge, coupe préférée.
+/* Conseiller de taille : taille et poids, silhouette, soutien-gorge, coupe préférée.
    Les barèmes du corps viennent de la robe mesurée (contenu.py : CORPS). Les réponses restent sur l'appareil. */
 (function () {
   var d = document.getElementById('taille-dialog'); if (!d || !d.showModal) return;
